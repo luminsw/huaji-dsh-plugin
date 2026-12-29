@@ -1,0 +1,14 @@
+# huaji-dsh-plugin 组合包 patch：在 DSH 中挂载「花记远程」插件（向花阁中继注册本机）。
+#
+# 安装本包（dsh plugin --profile desktop add github:luminsw/huaji-dsh-plugin）后，
+# profile 组合（dsh.profile.bundles）会自动应用本层；如需覆盖配置，在 profile 自己的
+# cordis.patch.yml 里按 id 覆盖 config（后应用的层按行胜出）：
+#   - id: dsh-huaji-remote
+#     config:
+#       relayUrl: 'https://www.shzhengji.com/dsh-relay'
+#       enrollKey: '<花阁服务器的 DSH_RELAY_ENROLL_KEY>'
+#       name: 'Mac Mini'
+
+- insert:
+    - id: dsh-huaji-remote
+      name: huaji-dsh-plugin
