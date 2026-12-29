@@ -1,6 +1,6 @@
 # 花记 × DSH 远程交互 · 方案与实施计划
 
-> 状态：计划稿（2026-12-29 先行提交，实现以此为准）
+> 状态：计划稿（2026-12-29 先行提交，实现以此为准）。插件部分已实现 v0.1.0 并推送（commit `13903de`）；与计划稿的差异（零 `@deepseek-ai/*` 运行时依赖、监听 `agent/assistant-stream` 产生 `assistant.chunk`、本地接口 `auth: "anonymous"`、`/huaji-remote/status` 与 `/huaji-remote/pairing/refresh`）以仓库 `README.md` 与源码为准，并已用真实 DSH 0.3 运行时验证 配对/发消息/流式/工具调用/取消 全链路。
 > 相关仓库：`luminsw/huaji-dsh-plugin`（本仓库，DSH 插件）、`mdyj-cloud`（花阁云端，中继服务 `HuaGe.DshRelay`）、`huaji-ios`（花记 iOS 客户端）
 
 ## 1. 目标
