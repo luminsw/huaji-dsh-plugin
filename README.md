@@ -7,7 +7,10 @@
 - 看到已配对的 DSH 列表与在线状态；
 - 向 DSH 发消息（驱动本机 DSH agent 会话，和 GUI 里新建的会话同款：带预设与默认模型）；
 - 实时看到输出：流式文本、工具调用/结果时间线、轮次结束与错误；
-- 中途停止当前轮次。
+- 中途停止当前轮次；
+- **查看 DSH 桌面端会话列表并接管任意已有会话**（含历史回灌、后续消息继续发到同一会话）；
+- **查看模型提供商 / 模型 / 推理档位并切换**（有会话改当前会话，与桌面 GUI 同步；无会话改新会话默认）；
+- 远程新建的会话自动挂到对应工作区，出现在 DSH Desktop 侧栏。
 
 配套组件：
 
@@ -15,9 +18,9 @@
 | --- | --- | --- |
 | DSH 插件（本仓库） | `luminsw/huaji-dsh-plugin` | 注册 + 出站 WS + 驱动本地 DSH agent + 设置页卡片 |
 | 中继服务 `HuaGe.DshRelay` | `mdyj-cloud/services/HuaGe.DshRelay` | 设备/配对/会话/事件存储与双向 WS 转发，独立 systemd 服务 `hg-dshrelay`，nginx 前缀 `/dsh-relay/` |
-| 花记客户端 | `huaji-ios`（先落 iOS；Android/鸿蒙按同协议后续对齐） | 配对、设备列表、聊天页 |
+| 花记客户端 | `huaji-ios`、`kotlin`（Android）、`arkts`（鸿蒙） | 配对、设备列表、聊天页、会话列表/接管、模型切换 |
 
-协议文档见 `docs/PLAN.md`（v1）。
+协议文档见 `docs/PLAN.md`（v1）与 `docs/P0_SESSION_MODEL_PLAN.md`（P0 扩展：会话列表/接管、模型列表/切换）。
 
 ## 安装
 
@@ -83,20 +86,22 @@ dsh plugin --profile desktop add link:/Users/yanglumin/Developer/huaji-dsh-plugi
                          (配对码→clientToken)              (agentToken)
 ```
 
-- 插件 → 中继帧：`agent.hello`、`pairing.refresh`、`conv.bound {convId,sessionId}`、`conv.event {convId,event}`、`conv.status {convId,status,error?}`、`pong`
-- 中继 → 插件帧：`agent.hello.ok {pairing,clients}`、`agent.pairing`、`agent.clients`、`chat.send {convId,text,sessionId?,clientName}`、`chat.cancel {convId}`、`ping`
+- 插件 → 中继帧：`agent.hello`、`pairing.refresh`、`conv.bound {convId,sessionId}`、`conv.event {convId,event}`、`conv.status {convId,status,error?}`、`reply {reqId,ok,data|error}`、`pong`
+- 中继 → 插件帧：`agent.hello.ok {pairing,clients}`、`agent.pairing`、`agent.clients`、`chat.send {convId,text,sessionId?,clientName}`、`chat.cancel {convId}`、`session.list {reqId,limit}`、`session.attach {reqId,convId,sessionId}`、`session.history {reqId,sessionId,limit}`、`model.list {reqId}`、`model.select {reqId,sessionId?,provider,model,reasoningEffort?}`、`ping`
 - `convId`（花记侧会话）↔ DSH `sessionId`（`session-<uuid>`）一一对应：
   - 首次 `chat.send` 无 `sessionId` → `ctx.agents.create({sessionId, meta:{cwd, agentPreset}, setup})`，`setup` 里 `agentPresets.mount(...)` + `agent.model.select(默认模型)`，创建后回报 `conv.bound`；
   - 之后 `chat.send` 带 `sessionId` → `ctx.agents.get` / `ctx.agents.resume`，DSH 重启也能续聊；
   - 恢复失败自动新建并在 `conv.bound` 里更新 `sessionId`。
 - 事件映射（`src/events.js`）：`turn/*`、`assistant/chunk`、`assistant/message`、`tool/call`、`tool/result` → `turn.start/end`、`assistant.chunk`、`assistant.message`、`tool.call`、`tool.result`；`user/message` 由中继在发消息时落库，插件不重复转发。
 - 轮次状态：监听 `agent/status`（`running`/`idle`）、`agent/error`、`session/disposed` 上报 `conv.status`。
+- 会话列表/接管（`src/dsh-ops.js`）：`sessionQuery.listSessions()` + 投影缓存读取标题/模型，过滤子代理与归档；接管已有会话走 `bindExisting` 登记映射（不立即新建/恢复），首次继续发消息时 `agents.get` → `agents.resume`；历史读取优先 live 会话事件，否则 `sessionQuery.readSession()`。
+- 模型（`src/dsh-ops.js`）：`llm.listProviders()` / `listModels()` / `resolveModelInfo()` 返回模型与 `reasoning.efforts/defaultEffort`；切换走 `sessionController.selectModel()`，无会话时走 `agentDefaultModel.saveSelection()`。
 
 ## 开发
 
 ```bash
 node --check src/index.js && node --check client.js
-node --test "test/*.test.mjs"     # 32 个用例，全部不依赖 DSH 包
+node --test "test/*.test.mjs"     # 44 个用例，全部不依赖 DSH 包
 ```
 
 模块划分：
@@ -105,7 +110,8 @@ node --test "test/*.test.mjs"     # 32 个用例，全部不依赖 DSH 包
 | --- | --- |
 | `src/index.js` | Cordis 插件入口：配置归一化、连接中继、DSH 事件接线、本地同源接口 |
 | `src/relay-client.js` | 注册 + 出站 WebSocket（1s→30s 退避重连、未打开即失败则强制重注册、ping→pong）；可注入 fetch/WebSocket 便于单测 |
-| `src/agent-bridge.js` | `convId ↔ sessionId` 映射、创建/恢复 agent、投递消息、取消；零 `@deepseek-ai/*` 依赖（结构化调用 `ctx.get(...)`） |
+| `src/agent-bridge.js` | `convId ↔ sessionId` 映射、创建/恢复 agent、接管已有会话、工作区挂载、投递消息、取消；零 `@deepseek-ai/*` 依赖（结构化调用 `ctx.get(...)`） |
+| `src/dsh-ops.js` | 会话列表、历史读取、模型目录、模型/推理档位切换（纯 ESM，可桩 ctx 单测） |
 | `src/events.js` | DSH `session/event` → 协议事件映射（纯函数） |
 | `src/store.js` | `~/.dsh/huaji-remote/state.json` 原子读写 |
 | `client.js` | DSH 设置页「花记远程」卡片（`plugins.bundle.config` / `plugins.row.config` 槽位） |
