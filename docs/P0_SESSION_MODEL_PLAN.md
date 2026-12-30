@@ -1,6 +1,6 @@
 # P0：DSH 会话列表 / 会话接管 + 模型列表 / 模型切换
 
-> 2026-12-30 计划稿（先提交，再实现）。范围：`huaji-dsh-plugin`（DSH 插件）、`mdyj-cloud`（中继 `HuaGe.DshRelay`）、花记三端（iOS / Android / 鸿蒙）。
+> 2026-12-30 计划稿（先提交，再实现）。**状态：已实现、已推送、生产端到端验收通过（2026-12-30）。**范围：`huaji-dsh-plugin`（DSH 插件）、`mdyj-cloud`（中继 `HuaGe.DshRelay`）、花记三端（iOS / Android / 鸿蒙）。
 
 ## 目标
 
@@ -55,3 +55,14 @@ v1 existing `GET /v1/devices/{dshId}/conversations` DTO 增加 `sessionId` 字�
 1. 中继 `dotnet test tests/HuaGe.DshRelay.Tests` 全绿并部署。
 2. 插件 `node --test` 全绿并推送 GitHub。
 3. 生产环境：花记（至少 iOS 模拟器 / 安卓真机 / 鸿蒙真机按本机可用条件）能看到 DSH 桌面端会话列表、接管一个已有会话继续对话并回显历史、能看到模型列表并切换模型。
+
+
+## 实现状态（2026-12-30 回填）
+
+- 插件 v0.2.0：commit `3e75125`（计划 `c02ddb7`），`npm test` 44/44 通过；本机 DSH Desktop 重启后状态接口显示 `version: "0.2.0"`、已连中继。
+- 中继：`mdyj-cloud` commit `68f161d`，`dotnet test` 21/21 通过；云效流水线已部署，生产 `version.env` 为 `HG_BUILD_COMMIT=68f161d`，`/health` 200。
+- 客户端：
+  - iOS `huaji-ios` commit `7cb0b89`，`HuajiTests` 292/292 通过；模拟器 `iPhone 18 Pro Max` 安装启动正常。
+  - Android `kotlin` commit `4f08bb1`，DSH 单测 65/65 通过、`assembleDebug` 成功；真机 `MTN-AN80` 验证 DSH 远程页显示「Mac Mini 在线 · macOS · v0.2.0」，聊天页「会话」列出桌面会话，点击「连通性测试确认」成功接管并回灌历史（用户/回复/工具输出），「模型」列出 4 个提供商及 `Off/Low/High/Max` 推理档位。
+  - 鸿蒙 `arkts` commit `fd20a24`，`verify-dsh-remote.mjs` 28 项通过、`assembleHap` 成功；真机验证设置 → DSH 远程显示「v0.2.0 在线」，聊天页「会话」列表、接管历史回灌、「模型」面板与推理档位显示正常。
+- 生产 REST 端到端（不修改用户会话内容）：`GET sessions` 返回 5 条桌面会话（含模型/置顶/运行态/convId）；`GET models` 返回 4 个提供商 6 个模型（DeepSeek 两款带四档推理，默认 `deepseek-account/deepseek-flash`）；已有会话 `history` 返回 16 条；对未绑定 Greeting 会话 `POST conversations` 幂等绑定成功并 `history` 返回 4 条；`POST model` 同值默认切换返回 `scope:"default"` 且默认值未变；未知会话 `history` 返回 404 `conversation_not_found`。
