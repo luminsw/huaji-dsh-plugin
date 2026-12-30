@@ -160,6 +160,40 @@ export function createAgentBridge(options) {
     } catch (err) {
       log(`onBound failed: ${messageOf(err)}`);
     }
+    await attachToWorkspace(sessionId, meta.cwd);
+    return entry;
+  }
+
+  /**
+   * 把远程新建的会话挂到 DSH 桌面工作区（resolveByPath 不存在则 create），
+   * 这样会话会出现在 DSH Desktop 侧栏，而不是「未分组」。失败不影响远程使用。
+   */
+  async function attachToWorkspace(sessionId, cwd) {
+    const registry = ctx.get?.("workspaceRegistry");
+    if (!registry || typeof registry.resolveByPath !== "function" || typeof registry.create !== "function") return;
+    try {
+      let ws = await registry.resolveByPath(cwd);
+      if (!ws) ws = await registry.create(cwd);
+      if (ws && typeof ws.attachSession === "function") {
+        await ws.attachSession(sessionId);
+      }
+    } catch (err) {
+      log(`attachToWorkspace ${sessionId} failed: ${messageOf(err)}`);
+    }
+  }
+
+  /**
+   * 只登记「花记 convId ↔ 已有 DSH 会话」的绑定（不立刻 resume agent）。
+   * 之后该会话的实时事件会被转发；一旦从花记发消息，ensureAgent 会走 agents.get/resume 接管。
+   */
+  function bindExisting(convId, sessionId) {
+    const cid = String(convId ?? "").trim();
+    const sid = String(sessionId ?? "").trim();
+    if (!cid || !sid) throw new Error("convId 和 sessionId 不能为空");
+    const agents = agentsService();
+    const live = typeof agents?.get === "function" ? agents.get(sid) : undefined;
+    const entry = { convId: cid, sessionId: sid, agent: live };
+    bind(entry);
     return entry;
   }
 
@@ -240,6 +274,8 @@ export function createAgentBridge(options) {
 
   return {
     ensureAgent,
+    bindExisting,
+    attachToWorkspace,
     send,
     cancel,
     handleSessionEvent,

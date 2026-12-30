@@ -1,6 +1,6 @@
 {
   "name": "huaji-dsh-plugin",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "花记 (Huaji) <-> DeepSeek Harness 远程交互插件：把本机 DSH Desktop 通过出站 WebSocket 注册到花阁中继，让花记 App 配对、查看在线状态、发消息并实时看到回复与工具调用。零运行时依赖（不 import @deepseek-ai/*，使用 Node 内置 fetch/WebSocket）。",
   "type": "module",
   "main": "src/index.js",

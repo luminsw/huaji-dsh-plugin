@@ -14,12 +14,13 @@
  */
 import os from "node:os";
 import { createAgentBridge } from "./agent-bridge.js";
+import { createDshOps } from "./dsh-ops.js";
 import { mapStreamFrame } from "./events.js";
 import { RelayClient, normalizeRelayUrl } from "./relay-client.js";
 import { defaultStatePath, loadState, saveState } from "./store.js";
 
 export const name = "dsh-huaji-remote";
-export const PLUGIN_VERSION = "0.1.0";
+export const PLUGIN_VERSION = "0.2.0";
 
 /** 不静态声明 inject：所有服务用 ctx.get(...) 惰性获取，缺服务时不阻塞 DSH 启动。 */
 export const inject = [];
@@ -122,7 +123,29 @@ export function apply(ctx, rawConfig = {}) {
       },
     });
 
+    const ops = createDshOps({ ctx, log });
+    const replyOk = (reqId, data) => {
+      if (reqId) relay?.send({ type: "reply", reqId, ok: true, data: data ?? {} });
+    };
+    const replyErr = (reqId, code, message) => {
+      if (reqId) relay?.send({ type: "reply", reqId, ok: false, error: { code, message } });
+    };
+    /** 异步处理中继请求：成功后回 reply(data)，失败回 reply(error)，不会阻塞帧循环。 */
+    const handleRequest = (frame, run) => {
+      const reqId = typeof frame.reqId === "string" ? frame.reqId : "";
+      if (!reqId) return;
+      Promise.resolve()
+        .then(run)
+        .then((data) => replyOk(reqId, data))
+        .catch((err) => {
+          const code = err && typeof err.code === "string" ? err.code : "request_failed";
+          log(`${frame.type} failed: ${errorText(err)}`);
+          replyErr(reqId, code, errorText(err));
+        });
+    };
+
     const handleFrame = (frame) => {
+      if (!frame || typeof frame !== "object") return;
       switch (frame.type) {
         case "agent.hello.ok": {
           runtime.connected = true;
@@ -154,6 +177,45 @@ export function apply(ctx, rawConfig = {}) {
         case "chat.cancel": {
           const convId = String(frame.convId ?? "");
           if (convId) bridge.cancel(convId);
+          break;
+        }
+        case "session.list": {
+          handleRequest(frame, () => ops.listSessions({ limit: Number(frame.limit) || 50 }));
+          break;
+        }
+        case "session.attach": {
+          handleRequest(frame, () => {
+            const convId = String(frame.convId ?? "").trim();
+            const sessionId = String(frame.sessionId ?? "").trim();
+            if (!convId || !sessionId) {
+              const err = new Error("convId 和 sessionId 不能为空");
+              err.code = "invalid_session";
+              throw err;
+            }
+            bridge.bindExisting(convId, sessionId);
+            return { convId, sessionId };
+          });
+          break;
+        }
+        case "session.history": {
+          handleRequest(frame, () =>
+            ops.getHistory({ sessionId: frame.sessionId, limit: Number(frame.limit) || 200 }),
+          );
+          break;
+        }
+        case "model.list": {
+          handleRequest(frame, () => ops.listModels());
+          break;
+        }
+        case "model.select": {
+          handleRequest(frame, () =>
+            ops.selectModel({
+              sessionId: frame.sessionId,
+              provider: frame.provider,
+              model: frame.model,
+              reasoningEffort: frame.reasoningEffort,
+            }),
+          );
           break;
         }
         default:

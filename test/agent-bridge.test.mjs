@@ -223,3 +223,69 @@ test("chat.send on agents service missing rejects with a clear error", async () 
   const { bridge } = setup({ ctx });
   await assert.rejects(() => bridge.send("conv_x", "hi"), /agents 服务不可用/);
 });
+test("bindExisting forwards events for an adopted session without creating or resuming an agent", async () => {
+  const { ctx, bridge, events } = setup();
+  bridge.bindExisting("conv_gui", "session-gui");
+  assert.equal(ctx.created.length, 0);
+  assert.equal(ctx.resumed.length, 0);
+  bridge.handleSessionEvent(
+    { header: { id: "session-gui" } },
+    { type: "assistant/message", data: { message: { content: [{ type: "text", text: "来自桌面" }] } } },
+  );
+  assert.equal(events.events.length, 1);
+  assert.equal(events.events[0][0], "conv_gui");
+  assert.equal(events.events[0][1].type, "assistant.message");
+});
+
+test("send on a bound existing session resumes it instead of minting a new session", async () => {
+  const { ctx, bridge, events } = setup();
+  bridge.bindExisting("conv_gui", "session-gui");
+  const sid = await bridge.send("conv_gui", "继续", "session-gui");
+  assert.equal(sid, "session-gui");
+  assert.equal(ctx.created.length, 0);
+  assert.equal(ctx.resumed.length, 1);
+  assert.equal(ctx.resumed[0].resumeSessionId, "session-gui");
+  assert.equal(ctx.liveAgents.get("session-gui").followups.length, 1);
+  assert.equal(events.bound.length, 0);
+});
+
+test("new remote session attaches to its workspace so it shows up in DSH Desktop", async () => {
+  const attached = [];
+  const createdWorkspaces = [];
+  const ctx = fakeCtx();
+  const origGet = ctx.get.bind(ctx);
+  ctx.get = (name) => {
+    if (name === "workspaceRegistry") {
+      return {
+        resolveByPath: async (p) => (p === "/tmp/huaji-work" ? { attachSession: async (sid) => attached.push(sid) } : undefined),
+        create: async (p) => {
+          createdWorkspaces.push(p);
+          return { attachSession: async (sid) => attached.push(sid) };
+        },
+      };
+    }
+    return origGet(name);
+  };
+  const bridge = createAgentBridge({ ctx, config: { cwd: "/tmp/huaji-work" } });
+  const sid = await bridge.send("conv_ws", "hi", undefined);
+  assert.equal(attached.length, 1);
+  assert.equal(attached[0], sid);
+  assert.equal(createdWorkspaces.length, 0);
+});
+
+test("workspace attach failure does not break session creation", async () => {
+  const ctx = fakeCtx();
+  const origGet = ctx.get.bind(ctx);
+  ctx.get = (name) => {
+    if (name === "workspaceRegistry") {
+      return {
+        resolveByPath: async () => ({ attachSession: async () => { throw new Error("boom"); } }),
+        create: async () => ({ attachSession: async () => {} }),
+      };
+    }
+    return origGet(name);
+  };
+  const bridge = createAgentBridge({ ctx, config: { cwd: "/tmp/huaji-work" } });
+  const sid = await bridge.send("conv_ws2", "hi", undefined);
+  assert.match(sid, /^session-/);
+});
