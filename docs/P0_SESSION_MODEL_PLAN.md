@@ -66,3 +66,5 @@ v1 existing `GET /v1/devices/{dshId}/conversations` DTO 增加 `sessionId` 字�
   - Android `kotlin` commit `4f08bb1`，DSH 单测 65/65 通过、`assembleDebug` 成功；真机 `MTN-AN80` 验证 DSH 远程页显示「Mac Mini 在线 · macOS · v0.2.0」，聊天页「会话」列出桌面会话，点击「连通性测试确认」成功接管并回灌历史（用户/回复/工具输出），「模型」列出 4 个提供商及 `Off/Low/High/Max` 推理档位。
   - 鸿蒙 `arkts` commit `fd20a24`，`verify-dsh-remote.mjs` 28 项通过、`assembleHap` 成功；真机验证设置 → DSH 远程显示「v0.2.0 在线」，聊天页「会话」列表、接管历史回灌、「模型」面板与推理档位显示正常。
 - 生产 REST 端到端（不修改用户会话内容）：`GET sessions` 返回 5 条桌面会话（含模型/置顶/运行态/convId）；`GET models` 返回 4 个提供商 6 个模型（DeepSeek 两款带四档推理，默认 `deepseek-account/deepseek-flash`）；已有会话 `history` 返回 16 条；对未绑定 Greeting 会话 `POST conversations` 幂等绑定成功并 `history` 返回 4 条；`POST model` 同值默认切换返回 `scope:"default"` 且默认值未变；未知会话 `history` 返回 404 `conversation_not_found`。
+
+- 补充端到端写路径验收：对已接管的 Greeting 会话调用会话级 `POST /model`（同模型同档位无变更）返回 `scope:"session"`；随后 `POST messages` 发消息返回 `seq:1`，轮询 `/events` 看到 `running:false`、`lastSeq:9`，历史中出现 `user.message` 与 `assistant.message: "pong"`，确认接管后能继续对话。README 已同步 v0.2 能力/协议说明（commit `92c8cb6`）。
